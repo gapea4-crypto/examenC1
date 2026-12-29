@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mis test</title>
+<meta name="claude:search" content="Aplicación para hacer exámenes tipo test propios. Se suben en JSON y se practican completos, al azar o repasando las falladas, con nota y penalización por error.">
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#eef1f6;--card:#fff;--tx:#172238;--mu:#586278;--ln:#ccd3e0;--ink:#1f3f8f;--onink:#fff;--hl:#ffe45c;--ok:#177044;--no:#b3261e;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#10151f;--card:#19202d;--tx:#e8ecf5;--mu:#a2adc2;--ln:#333d51;--ink:#9db8ff;--onink:#10151f;--hl:#665800;--ok:#6fd6a0;--no:#ff9a90}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#10151f;--card:#19202d;--tx:#e8ecf5;--mu:#a2adc2;--ln:#333d51;--ink:#9db8ff;--onink:#10151f;--hl:#665800;--ok:#6fd6a0;--no:#ff9a90}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:17px/1.45 "Atkinson Hyperlegible",system-ui,sans-serif}
+main{max-width:44rem;margin:auto;padding:1rem}
+h1{font-size:1.7rem;margin:.5rem 0}h1 span{background:linear-gradient(transparent 55%,var(--hl) 55%)}
+h2{font-size:1.15rem;margin:1.6rem 0 .5rem}
+p{margin:.4rem 0}.mu{color:var(--mu)}
+button,input,textarea{font:inherit;color:inherit}
+button{border:1px solid var(--ink);background:none;color:var(--ink);border-radius:8px;padding:.6rem .9rem;cursor:pointer;min-height:44px}
+button.p{background:var(--ink);color:var(--onink);font-weight:700}
+button:disabled{opacity:.4}
+button:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+.row{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;margin:.5rem 0}
+.li{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;padding:.7rem 0;border-bottom:1px solid var(--ln)}
+.li>div{flex:1;min-width:12rem}
+input,textarea{width:100%;background:var(--card);border:1px solid var(--ln);border-radius:8px;padding:.6rem;font-size:16px}
+.q{background:var(--card);border:1px solid var(--ln);border-radius:10px;padding:1rem;margin:.8rem 0;overflow-wrap:anywhere}
+.o{display:flex;gap:.7rem;width:100%;text-align:left;color:var(--tx);border-color:var(--ln);margin-top:.5rem}
+.o b{flex:none}
+.o.s{border:2px solid var(--ink);background:var(--hl)}
+.o.ok{border:2px solid var(--ok);background:var(--hl);opacity:1}
+.o.no{border:2px solid var(--no);text-decoration:line-through;opacity:1}
+.o.r:disabled:not(.ok):not(.no){opacity:.7}
+.bar{position:sticky;bottom:env(safe-area-inset-bottom,0px);background:var(--bg);padding:.6rem 0;border-top:1px solid var(--ln)}
+.nota{font-size:2.6rem;font-weight:700}
+.aviso{border-left:4px solid var(--no);padding:.4rem .7rem}
+</style></head><body><main id="app"><p>Cargando tus exámenes…</p></main>
+<script>
+const app=document.getElementById('app'),L='ABCDEFGH';
+let S={},db=null,base='',view='home',T=null,aviso='',chain={},ready=false;
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const exams=()=>Object.keys(S).filter(k=>k[0]=='e').sort((a,b)=>S[a].name.localeCompare(S[b].name,'es'));
+const getQ=key=>{const[e,i]=key.split(':');return S[e]&&S[e].questions[i]};
+const wrong=()=>exams().flatMap(e=>((S['w_'+e]||{}).list||[]).map(i=>e+':'+i)).filter(getQ);
+const mix=a=>{for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]}return a};
+
+function save(id,val){
+  if(val===null)delete S[id];else S[id]=val;
+  chain[id]=(chain[id]||Promise.resolve()).then(async()=>{
+    if(db){const d=db.doc(base+'/'+id);val===null?await d.delete():await d.set(val)}
+    else localStorage.setItem('mistest',JSON.stringify(S));
+  }).catch(()=>{aviso='No se ha podido guardar el último cambio. Revisa la conexión y vuelve a intentarlo.';const a=document.getElementById('av');if(a){a.textContent=aviso;a.hidden=false}});
+}
+async function init(){
+  try{
+    const c=window.claude;
+    const d=c&&await c.use('db'),u=c&&await c.use('user');
+    if(d&&u){
+      base='data/users/'+await u.id();db=d;
+      const t=setTimeout(()=>{if(!ready)app.innerHTML='<p>Tus datos tardan en cargar. Comprueba la conexión y vuelve a abrir la página.</p>'},10000);
+      db.collection(base).onSnapshot(s=>{
+        if(!ready&&s.metadata&&s.metadata.fromCache&&!s.docs.length)return;
+        clearTimeout(t);
+        const n={};s.docs.forEach(x=>n[x.id]=JSON.parse(JSON.stringify(x.data())));
+        S=n;const first=!ready;ready=true;
+        if(first||view=='home')home();
+      },()=>{app.innerHTML='<p>No se han podido cargar tus datos. Vuelve a abrir la página.</p>'});
+      return;
+    }
+  }catch(e){app.innerHTML='<p>No se han podido cargar tus datos. Vuelve a abrir la página.</p>';return}
+  try{S=JSON.parse(localStorage.getItem('mistest'))||{}}catch(e){}
+    ready=true;home();
+}
+function screen(v,html){view=v;app.innerHTML=`<p id="av" class="aviso" ${aviso?'':'hidden'}>${esc(aviso)}</p>`+html;scrollTo(0,0)}
+
+function home(){
+  const ex=exams(),total=ex.reduce((n,e)=>n+S[e].questions.length,0),w=wrong().length,d=S.draft,h=(S.history||{}).list||[];
+  screen('home',`<h1><span>Mis test</span></h1><p class="mu">${ex.length} exámenes, ${total} preguntas</p>
+  ${d&&d.keys?`<div class="q"><b>Test a medias: ${esc(d.title)}</b><div class="row"><button class="p" data-a="resume">Continuar</button><button data-a="drop">Descartar</button></div></div>`:''}
+  <h2>Test aleatorio</h2><div class="row"><button class="p" data-a="rand" data-v="30" ${total?'':'disabled'}>30 preguntas</button><button class="p" data-a="rand" data-v="50" ${total?'':'disabled'}>50 preguntas</button></div>
+  ${total&&total<50?`<p class="mu">Si no hay suficientes, el test usa las ${total} disponibles.</p>`:''}
+  <h2>Repaso de erróneas</h2><button data-a="err" ${w?'':'disabled'}>Hacer test de erróneas (${w})</button>
+  <h2>Exámenes completos</h2>${ex.map(e=>`<div class="li"><div><b>${esc(S[e].name)}</b><br><span class="mu">${S[e].questions.length} preguntas</span></div><button class="p" data-a="full" data-v="${esc(e)}">Empezar</button><button data-a="del" data-v="${esc(e)}">Borrar</button></div>`).join('')||'<p class="mu">Aún no hay ninguno. Sube el primero.</p>'}
+  <div class="row"><button data-a="up">Subir examen</button></div>
+  ${db?'':'<h2>Copia de seguridad</h2><p class="mu">Tus datos se guardan solo en este navegador. Descarga una copia para no perderlos o llevarlos a otro dispositivo.</p><div class="row"><button data-a="exp">Descargar copia</button></div><p><label for="imp">Recuperar una copia</label></p><input type="file" id="imp" accept=".json,application/json">'}
+  ${h.length?'<h2>Últimos resultados</h2>'+h.slice(0,10).map(r=>`<div class="li"><div>${esc(r.title)}<br><span class="mu">${esc(r.date)}. ${r.ok} bien, ${r.no} mal, ${r.bl} en blanco</span></div><b>${esc(r.nota)}/10</b></div>`).join(''):''}`);
+}
+function upload(){
+  screen('up',`<button data-a="home">Volver</button><h1>Subir examen</h1>
+  <p><label for="nm">¿Cómo quieres llamar al examen?</label></p><input id="nm" placeholder="Ayuntamiento de…">
+  <p><label for="js">Pega aquí el JSON</label></p><textarea id="js" rows="10" placeholder='{"preguntas":[{"enunciado":"…","opciones":["…","…","…","…"],"correcta":"B"}]}'></textarea>
+  <p><label for="fl">O elige un archivo .json</label></p><input type="file" id="fl" accept=".json,.txt,application/json">
+  <p id="er" class="aviso" hidden></p><div class="row"><button class="p" data-a="add">Guardar examen</button></div>`);
+  document.getElementById('fl').onchange=async e=>{if(e.target.files[0])document.getElementById('js').value=await e.target.files[0].text()};
+}
+function add(){
+  const name=document.getElementById('nm').value.trim(),er=document.getElementById('er');
+  const fail=m=>{er.textContent=m;er.hidden=false};
+  if(!name)return fail('Escribe un nombre para el examen.');
+  if(exams().some(e=>S[e].name.toLowerCase()==name.toLowerCase()))return fail('Ya tienes un examen con ese nombre.');
+  let data;try{data=JSON.parse(document.getElementById('js').value)}catch(e){return fail('El JSON está incompleto o mal copiado. Cópialo entero.')}
+  const list=Array.isArray(data)?data:data&&data.preguntas;
+  if(!Array.isArray(list)||!list.length)return fail('El JSON no tiene preguntas.');
+  const qs=[];
+  for(let i=0;i<list.length;i++){
+    const q=list[i]||{};if(q.anulada)continue;
+    const c=L.indexOf(String(q.correcta).trim().toUpperCase());
+    if(!q.enunciado||!Array.isArray(q.opciones)||String(q.correcta).trim().length!=1||c<0||c>=q.opciones.length)return fail('Revisa la pregunta '+(i+1)+': falta el enunciado, las opciones o la letra correcta.');
+    qs.push({t:String(q.enunciado),o:q.opciones.map(String),c});
+  }
+  if(!qs.length)return fail('Todas las preguntas están anuladas.');
+  save('e'+Date.now(),{name,questions:qs});home();
+}
+function start(title,keys,err){
+  if(S.draft&&S.draft.keys&&!confirmar('new'))return;
+  T={title,keys,err,ans:{}};save('draft',T);test();
+}
+let armed='';
+function confirmar(k){if(armed==k){armed='';return true}armed=k;aviso='';const a=document.getElementById('av');a.textContent=k=='new'?'Tienes un test a medias. Pulsa otra vez para descartarlo y empezar este.':'Pulsa otra vez el mismo botón para confirmar.';a.hidden=false;a.scrollIntoView();return false}
+function card(key,n,done){
+  const q=getQ(key),a=T.ans[n];
+  return `<div class="q"><p><b>${n+1}.</b> ${esc(q.t)}</p>${q.o.map((o,i)=>{
+    const cls=done?('r '+(i==q.c?'ok':i===a?'no':'')):(i===a?'s':'');
+    return `<button class="o ${cls}" ${done?'disabled':`data-a="pick" data-v="${n}-${i}" aria-pressed="${i===a}"`}><b>${L[i]}</b><span>${esc(o)}</span></button>`}).join('')}
+  ${done?`<p><b>${a===undefined?'En blanco':a==q.c?'✓ Correcta':'✗ Incorrecta'}</b>. La correcta es la ${L[q.c]}.</p>`:''}</div>`;
+}
+const count=()=>`${Object.keys(T.ans).length} de ${T.keys.length} respondidas`;
+function test(){
+  screen('test',`<button data-a="home">Salir (se guarda)</button><h1>${esc(T.title)}</h1>${T.keys.map((k,n)=>card(k,n)).join('')}
+  <div class="bar row"><span id="ct" style="flex:1">${count()}</span><button class="p" data-a="end">Finalizar test</button></div>`);
+}
+function finish(){
+  let ok=0,no=0,bl=0;const ch={};
+  T.keys.forEach((k,n)=>{
+    const[e,i]=k.split(':'),a=T.ans[n],good=a===getQ(k).c;
+    if(a===undefined){bl++;return}
+    good?ok++:no++;
+    if(good&&!T.err)return;
+    const set=ch[e]||(ch[e]=new Set((S['w_'+e]||{}).list||[]));
+    good?set.delete(+i):set.add(+i);
+  });
+  for(const e in ch)save('w_'+e,{list:[...ch[e]]});
+  const pts=ok-no/3,f=x=>x.toLocaleString('es-ES',{maximumFractionDigits:2}),nota=f(Math.max(0,pts)/T.keys.length*10);
+  save('history',{list:[{title:T.title,date:new Date().toLocaleDateString('es-ES'),ok,no,bl,nota},...((S.history||{}).list||[])].slice(0,200)});
+  save('draft',null);
+  screen('res',`<button data-a="home">Volver al inicio</button><h1>Resultado</h1><div class="nota">${f(pts)} puntos</div><p>de ${T.keys.length} posibles (nota ${nota} sobre 10)</p><p>${ok} correctas, ${no} erróneas, ${bl} en blanco</p>${T.keys.map((k,n)=>card(k,n,true)).join('')}<button data-a="home">Volver al inicio</button>`);
+}
+app.onchange=async ev=>{
+  if(ev.target.id!='imp'||!ev.target.files[0])return;
+  try{
+    const n=JSON.parse(await ev.target.files[0].text());
+    if(!Object.keys(n).some(k=>k[0]=='e'&&n[k].name&&Array.isArray(n[k].questions)))throw 0;
+    Object.assign(S,n);localStorage.setItem('mistest',JSON.stringify(S));aviso='Copia recuperada.';
+  }catch(e){aviso='No se ha podido recuperar: el archivo no es una copia válida o no hay espacio.'}
+  home();aviso='';
+};
+app.onclick=ev=>{
+  const b=ev.target.closest('button[data-a]');if(!b)return;
+  const a=b.dataset.a,v=b.dataset.v;
+  if(a=='home'){armed='';home()}
+  else if(a=='up')upload();
+  else if(a=='exp'){const l=document.createElement('a');l.href=URL.createObjectURL(new Blob([JSON.stringify(S)],{type:'application/json'}));l.download='copia-mis-test.json';l.click()}
+  else if(a=='add')add();
+  else if(a=='rand'){const all=exams().flatMap(e=>S[e].questions.map((q,i)=>e+':'+i));start('Aleatorio de '+Math.min(+v,all.length),mix(all).slice(0,+v))}
+  else if(a=='err')start('Repaso de erróneas',mix(wrong()),true);
+  else if(a=='full')start(S[v].name,S[v].questions.map((q,i)=>v+':'+i));
+  else if(a=='del'){if(confirmar('del'+v)){if(S.draft&&S.draft.keys.some(k=>k.startsWith(v+':')))save('draft',null);save('w_'+v,null);save(v,null);home()}}
+  else if(a=='drop'){if(confirmar('drop')){save('draft',null);home()}}
+  else if(a=='resume'){T=JSON.parse(JSON.stringify(S.draft));T.ans=T.ans||{};if(T.keys.every(getQ))test();else{save('draft',null);home()}}
+  else if(a=='pick'){
+    const[n,i]=v.split('-').map(Number);
+    if(T.ans[n]===i)delete T.ans[n];else T.ans[n]=i;
+    b.parentNode.querySelectorAll('.o').forEach((x,j)=>{const s=T.ans[n]===j;x.classList.toggle('s',s);x.setAttribute('aria-pressed',s)});
+    document.getElementById('ct').textContent=count();
+    save('draft',JSON.parse(JSON.stringify(T)));
+  }
+  else if(a=='end'){
+    const left=T.keys.length-Object.keys(T.ans).length;
+    if(armed=='end'){armed='';finish()}
+    else{armed='end';b.textContent=left?`Quedan ${left} en blanco. Confirmar`:'Confirmar y corregir'}
+  }
+};
+init();
+</script></body></html>
